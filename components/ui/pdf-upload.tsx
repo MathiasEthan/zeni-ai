@@ -30,8 +30,12 @@ const secondaryVariant = {
 
 type UploadStatus = 'idle' | 'uploading' | 'processing' | 'success' | 'error';
 
-interface PDFFile extends File {
-  status?: UploadStatus;
+interface PDFUploadItem {
+  id: string;
+  file: File;
+  name: string;
+  size: number;
+  status: UploadStatus;
   extractedText?: string;
   error?: string;
   metadata?: {
@@ -58,7 +62,7 @@ export const PDFUpload = ({
   onError?: (error: string, filename: string) => void;
   navigateOnSuccess?: boolean;
 }) => {
-  const [files, setFiles] = useState<PDFFile[]>([]);
+  const [files, setFiles] = useState<PDFUploadItem[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const router = useRouter();
 
@@ -72,32 +76,33 @@ export const PDFUpload = ({
     const pdfFiles = newFiles.filter(file => {
       const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
       return isPdf;
-    }) as PDFFile[];
+    });
 
     if (pdfFiles.length === 0) {
       alert('Please upload only valid PDF files');
       return;
     }
 
-    // Add files with initial status
-    const filesWithStatus = pdfFiles.map(file => {
-      const pdfFile = file as PDFFile;
-      pdfFile.status = 'idle';
-      return pdfFile;
-    });
+    const items: PDFUploadItem[] = pdfFiles.map((file, idx) => ({
+      id: `${file.name}-${file.size}-${Date.now()}-${idx}`,
+      file,
+      name: file.name,
+      size: file.size,
+      status: 'idle',
+    }));
 
-    setFiles(prev => [...prev, ...filesWithStatus]);
+    setFiles(prev => [...prev, ...items]);
 
     // Process each file
-    for (const file of filesWithStatus) {
-      await processFile(file);
+    for (const item of items) {
+      await processFile(item);
     }
   };
 
-  const processFile = async (file: PDFFile) => {
+  const processFile = async (item: PDFUploadItem) => {
     // Safety check: ensure file object exists and has required properties
-    if (!file || !file.name || typeof file.name !== 'string') {
-      const errorMessage = `Invalid file object: ${!file ? 'file is null/undefined' : !file.name ? 'file.name is undefined' : 'file.name is not a string'}`;
+    if (!item || !item.file || !item.name) {
+      const errorMessage = 'Invalid file object';
       console.error('processFile error:', errorMessage);
       if (onError) {
         onError(errorMessage, 'unknown_file');
@@ -107,23 +112,23 @@ export const PDFUpload = ({
 
     try {
       // Update status to uploading
-      updateFileStatus(file.name, 'uploading');
+      updateFileStatus(item.id, 'uploading');
 
       // Extract text from PDF
-      updateFileStatus(file.name, 'processing');
-      const result: PDFExtractionResponse = await extractPDFText(file);
+      updateFileStatus(item.id, 'processing');
+      const result: PDFExtractionResponse = await extractPDFText(item.file);
 
       // Format the extracted text
       const formattedText = formatExtractedText(result.text);
 
       // Update file with extracted data
-      setFiles(prev => prev.map(f => 
-        f.name === file.name 
-          ? { 
-              ...f, 
-              status: 'success', 
+      setFiles(prev => prev.map(f =>
+        f.id === item.id
+          ? {
+              ...f,
+              status: 'success',
               extractedText: formattedText,
-              metadata: result.metadata 
+              metadata: result.metadata,
             }
           : f
       ));
@@ -153,25 +158,22 @@ export const PDFUpload = ({
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown error occurred';
       
-      // Safe filename access with fallback
-      const safeFileName = file?.name || 'unknown_file';
-      
-      setFiles(prev => prev.map(f => 
-        f.name === safeFileName 
+      setFiles(prev => prev.map(f =>
+        f.id === item.id
           ? { ...f, status: 'error', error: errorMessage }
           : f
       ));
 
       // Call the error callback
       if (onError) {
-        onError(errorMessage, safeFileName);
+        onError(errorMessage, item.name);
       }
     }
   };
 
-  const updateFileStatus = (filename: string, status: UploadStatus) => {
-    setFiles(prev => prev.map(f => 
-      f.name === filename ? { ...f, status } : f
+  const updateFileStatus = (id: string, status: UploadStatus) => {
+    setFiles(prev => prev.map(f =>
+      f.id === id ? { ...f, status } : f
     ));
   };
 
@@ -179,8 +181,8 @@ export const PDFUpload = ({
     fileInputRef.current?.click();
   };
 
-  const removeFile = (filename: string) => {
-    setFiles(prev => prev.filter(f => f.name !== filename));
+  const removeFile = (id: string) => {
+    setFiles(prev => prev.filter(f => f.id !== id));
   };
 
   const { getRootProps, isDragActive } = useDropzone({
@@ -255,7 +257,7 @@ export const PDFUpload = ({
             {files.length > 0 &&
               files.map((file, idx) => (
                 <motion.div
-                  key={"pdf-file" + idx}
+                  key={file.id}
                   layoutId={idx === 0 ? "pdf-upload" : "pdf-upload-" + idx}
                   className={cn(
                     "relative overflow-hidden z-40 bg-white dark:bg-neutral-900 flex flex-col items-start justify-start md:h-auto p-4 mt-4 w-full mx-auto rounded-md",
@@ -288,7 +290,7 @@ export const PDFUpload = ({
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
-                          removeFile(file.name);
+                          removeFile(file.id);
                         }}
                         className="text-neutral-400 hover:text-red-500 transition-colors"
                       >
@@ -307,7 +309,7 @@ export const PDFUpload = ({
                         file.status === 'success' && "bg-green-100 text-green-700 dark:bg-green-800 dark:text-green-200",
                         file.status === 'error' && "bg-red-100 text-red-700 dark:bg-red-800 dark:text-red-200",
                         file.status === 'processing' && "bg-blue-100 text-blue-700 dark:bg-blue-800 dark:text-blue-200",
-                        !file.status || file.status === 'idle' && "bg-gray-100 dark:bg-neutral-800"
+                        (file.status === 'idle' || !file.status) && "bg-gray-100 dark:bg-neutral-800"
                       )}
                     >
                       {getStatusText(file.status || 'idle')}

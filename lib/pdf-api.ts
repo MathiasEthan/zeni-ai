@@ -71,10 +71,13 @@ export async function extractPDFText(file: File): Promise<PDFExtractionResponse>
     const formData = new FormData();
     formData.append('file', file);
 
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 45000);
     const response = await fetch(`${backendUrl}/api/extract-and-summarize`, {
       method: 'POST',
       body: formData,
-    });
+      signal: controller.signal,
+    }).finally(() => clearTimeout(timeoutId));
 
     if (response.ok) {
       const result = await response.json();
@@ -211,6 +214,8 @@ export async function summarizeText(text: string, filename?: string): Promise<Te
   const backendUrl = getBackendUrl();
   
   try {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 30000);
     const response = await fetch(`${backendUrl}/api/summarize`, {
       method: 'POST',
       headers: {
@@ -222,7 +227,8 @@ export async function summarizeText(text: string, filename?: string): Promise<Te
         max_length: 500, // Configurable summary length
         include_key_points: true
       }),
-    });
+      signal: controller.signal,
+    }).finally(() => clearTimeout(timeoutId));
 
     if (response.ok) {
       const result = await response.json();
