@@ -6,7 +6,7 @@ import { KnowledgeGraphVisualization } from '@/components/ui/knowledge-graph'
 import { FileUpload } from '@/components/ui/file-upload'
 import { Button } from '@/components/ui/button'
 import { RefreshCw, Database, Zap, FileText, ArrowLeft } from 'lucide-react'
-import { createBackendUrl } from '@/lib/api-config'
+import { createApiUrl, createBackendUrl } from '@/lib/api-config'
 
 interface GraphNode {
   id: string
@@ -28,6 +28,58 @@ interface GraphData {
   edges: GraphEdge[]
 }
 
+interface BackendNode {
+  id: string
+  type?: string
+}
+
+interface BackendRelationship {
+  source: string
+  target: string
+  type?: string
+}
+
+function normalizeGraphData(payload: {
+  graphData?: GraphData
+  nodes?: Array<GraphNode | BackendNode>
+  edges?: GraphEdge[]
+  relationships?: BackendRelationship[]
+}): GraphData | null {
+  if (payload.graphData?.nodes && payload.graphData?.edges) {
+    return payload.graphData
+  }
+
+  if (Array.isArray(payload.nodes) && Array.isArray(payload.edges)) {
+    return {
+      nodes: payload.nodes as GraphNode[],
+      edges: payload.edges,
+    }
+  }
+
+  if (Array.isArray(payload.nodes) && Array.isArray(payload.relationships)) {
+    return {
+      nodes: payload.nodes.map((node) => {
+        const backendNode = node as BackendNode
+        const nodeType = backendNode.type || 'Unknown'
+        return {
+          id: node.id,
+          label: (node as GraphNode).label || node.id,
+          group: (node as GraphNode).group || nodeType,
+          title: (node as GraphNode).title || `${nodeType}: ${node.id}`,
+        }
+      }),
+      edges: payload.relationships.map((rel) => ({
+        from: rel.source,
+        to: rel.target,
+        label: rel.type,
+        title: `${rel.source} ${rel.type || 'RELATED_TO'} ${rel.target}`,
+      })),
+    }
+  }
+
+  return null
+}
+
 export default function KnowledgeGraphPage() {
   const [isLoading, setIsLoading] = useState(false)
   const [graphData, setGraphData] = useState<GraphData | null>(null)
@@ -41,12 +93,17 @@ export default function KnowledgeGraphPage() {
     setError(null)
     
     try {
-      const response = await fetch(createBackendUrl('/api/knowledge-graph/status'))
+      const response = await fetch(createApiUrl('/api/knowledge-graph'))
       if (!response.ok) {
         throw new Error('Failed to fetch graph data')
       }
       const data = await response.json()
-      setGraphData(data)
+      const normalized = normalizeGraphData(data)
+      if (!normalized) {
+        throw new Error('Invalid graph data received')
+      }
+      setGraphData(normalized)
+      setShowUpload(false)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unknown error occurred')
     } finally {
@@ -71,14 +128,15 @@ export default function KnowledgeGraphPage() {
         })
         
         if (!response.ok) {
-          const errorData = await response.json()
+          const errorData = await response.json().catch(() => ({}))
           throw new Error(errorData.error || 'Failed to process PDF')
         }
         
         const result = await response.json()
+        const normalized = result.success ? normalizeGraphData(result) : null
         
-        if (result.success && result.graphData) {
-          setGraphData(result.graphData)
+        if (normalized) {
+          setGraphData(normalized)
           setShowUpload(false)
         } else {
           throw new Error(result.error || 'Failed to generate graph data')
@@ -146,6 +204,16 @@ export default function KnowledgeGraphPage() {
                 <p className="text-muted-foreground">
                   Processing PDF and extracting knowledge graph...
                 </p>
+              </motion.div>
+            )}
+
+            {error && (
+              <motion.div
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                className="w-full max-w-2xl p-4 bg-destructive/10 border border-destructive/20 rounded-lg text-center"
+              >
+                <p className="text-destructive">{error}</p>
               </motion.div>
             )}
 
